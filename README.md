@@ -102,29 +102,54 @@ the trackside EP2 and the car receiver would collide. Option C skips ELRS for th
 EasyLap → laptop (ezlap.exe) → XIAO trackside ──ESP-NOW (WiFi radio)──> XIAO on the MT12's AUX port
                                                                                │ serial (115200)
                                                                                ▼
-                                                                         ezlap.lua reads the laps
+                                                             ezlap.lua or edgetx-car reads the laps
 Car: its own ELRS receiver on the external module, with full telemetry (battery, link quality)
 ```
 
-1. **Radio:** SYS › Hardware › Serial port: set **AUX1 = LUA**.
-2. **Trackside XIAO:** flash the current `firmware/ezlap_trackside` sketch. It broadcasts every lap over
+> **The MT12 has two different "AUX" connections.** Which one the radio-side XIAO goes on depends on
+> the radio's firmware:
+> - **The AUX socket** on the side of the radio (3 pins: S, +, −; RadioMaster's quick start guide
+>   calls it the *AUX Port*). EdgeTX uses it as a servo-test PWM output: its S pin is not a serial
+>   port, so **stock EdgeTX and `ezlap.lua` can't read it**. The
+>   [edgetx-car](https://github.com/tegots123/edgetx-car) firmware reads it in software (section 5b).
+> - **AUX1**, EdgeTX's serial port: a 4-pin 1.25 mm (MX1.25) header on the main board, inside the
+>   radio (it also takes the optional Bluetooth module). *SYS › Hardware › Serial port: AUX1* sets
+>   this one up.
+
+1. **Trackside XIAO:** flash the current `firmware/ezlap_trackside` sketch. It broadcasts every lap over
    ESP-NOW (and still feeds an EP2 if one is connected; with Option C the EP2 isn't needed).
-3. **Radio-side ESP32** (a second XIAO ESP32-C6): flash `firmware/ezlap_radio` and wire it to the AUX port:
+2. **Radio-side ESP32** (a second XIAO ESP32-C6): flash `firmware/ezlap_radio`. Its TX pin is
+   `AUX_TX_PIN` in the sketch (D6 by default).
+3. **Wire it**, depending on the radio's firmware:
 
-   | XIAO ESP32-C6 | MT12 AUX port |
+   **edgetx-car: the AUX socket.** No tools, the radio stays closed, and no radio setting is needed:
+
+   | XIAO ESP32-C6 | MT12 AUX socket |
    |---|---|
-   | D6 (TX) | **RX** (radio input) |
-   | D7 (RX) | TX (optional) |
+   | TX (`AUX_TX_PIN`) | **S** (a 1 kΩ resistor in series is good insurance) |
+   | 5V/VBUS | **+** (5 V from the radio; don't power the XIAO from USB at the same time) |
+   | GND | **−** |
+
+   Tested on an MT12: laps, **NO LINK**, and the XIAO running on the socket's 5 V. The XIAO keeps its
+   Wi-Fi on, so the radio's battery runs down faster while it is plugged in.
+
+   **Stock EdgeTX with `ezlap.lua`: the internal AUX1 header.** Open the radio, wire the XIAO to the
+   header, and set SYS › Hardware › Serial port: **AUX1 = LUA**:
+
+   | XIAO ESP32-C6 | MT12 AUX1 header (inside) |
+   |---|---|
+   | TX (`AUX_TX_PIN`) | **RX** (radio input) |
+   | RX (`AUX_RX_PIN`) | TX (optional) |
    | GND | GND |
-   | 5V/VBUS **or** 3V3 | the port's power pin, matching its voltage (or power the XIAO from its own USB) |
+   | 5V/VBUS **or** 3V3 | the header's power pin, matching its voltage (or power the XIAO from its own USB) |
 
-   > ⚠️ **Measure the AUX port first.** This guide doesn't give a confirmed pinout. Use a multimeter to
-   > find GND, the power pin and its voltage. The data pins are 3.3 V logic. Never feed more than 5 V
-   > into the XIAO's 5V pin, and never connect both 5V and 3V3.
+   > ⚠️ **Measure the header first.** This guide doesn't give a confirmed pinout for it. Use a
+   > multimeter to find GND, the power pin and its voltage. The data pins are 3.3 V logic. Never feed
+   > more than 5 V into the XIAO's 5V pin, and never connect both 5V and 3V3.
 
-4. **Lap screen:** the current `ezlap.lua` reads the AUX port automatically. It uses the FM sensor only
-   when nothing arrives on the AUX port. The top bar shows **NO LINK** when the radio-side XIAO hears
-   nothing from the trackside for 3 s.
+4. **Lap screen:** with stock EdgeTX, the current `ezlap.lua` reads AUX1 automatically. It uses the FM
+   sensor only when nothing arrives on AUX1. The top bar shows **NO LINK** when the radio-side XIAO
+   hears nothing from the trackside for 3 s. With edgetx-car, see section 5b.
 
 Troubleshooting: type `INFO` in the Arduino Serial Monitor of either XIAO. On the trackside, *ESP-NOW packets sent*
 should rise. On the radio side, *packets received* and *lines sent* should rise.
@@ -228,7 +253,7 @@ which line is the brake line. `Brk:GV` means the weight is set by a global varia
 
 [edgetx-car](https://github.com/tegots123/edgetx-car) is an EdgeTX fork for the MT12 made for RC cars.
 It reads the trackside's text in the firmware, so `ezlap.lua` isn't needed. Remove it from the SD card:
-on the AUX port the script and the firmware would split the lines between them.
+on the AUX1 header the script and the firmware would split the lines between them.
 
 1. Flash edgetx-car (its README lists the files and the steps).
 2. On the radio, CAR SETUP › Race & runs › Laps › **Lap source**:
@@ -236,12 +261,14 @@ on the AUX port the script and the firmware would split the lines between them.
    | In this repository | Lap source |
    |---|---|
    | Option A or B: trackside ELRS receiver, FM sensor | **Telemetry** |
-   | Option C: XIAO on the AUX port (SYS › Hardware › Serial port: AUX1 = LUA) | **AUX port** |
+   | Option C: XIAO in the AUX socket (no setting), or on the internal AUX1 header (AUX1 = LUA) | **AUX port** |
    | Both, or not sure | **Auto**: the AUX port first; a lap that arrives both ways counts once |
 
 3. The **Input** line under Lap source shows what came in last: `AUX L12 23.456`,
-   `AUX: no trackside` (the radio-side XIAO sends `EZ NOLINK`), `AUX: nothing` (nothing on AUX1),
-   `AUX1 not LUA`, or `FM EZ WAIT`.
+   `AUX: no trackside` (the radio-side XIAO sends `EZ NOLINK`), `AUX: bad signal` (something on the
+   socket, but no EasyLap line), `AUX: nothing`, or `FM EZ WAIT`. A line from the socket counts
+   when it arrives twice in a row (the XIAO sends each line 4 times a second), so a damaged line
+   never makes a lap. The AUX socket needs edgetx-car 4dde242 (17 Dec 2026) or later.
 
 The laps show on the Drive and Laps pages with best, average and a lap target, are spoken, and are
 logged to `/LOGS/ezlap.csv` with the chassis setup in use. With `EZ NOLINK` the Laps page says
