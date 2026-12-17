@@ -1,0 +1,8 @@
+# build output (the released exe lives in bin/)
+*.exe
+!bin/ezlap.exe
+# local settings written by ezlap.exe
+ezlap.ini
+# Python
+__pycache__/
+*.pyc
