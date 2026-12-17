@@ -9,6 +9,10 @@
 //
 // FM text:  "EZ WAIT" (no laps yet) | "L0 START" (first crossing) | "L12 23.456"
 //
+// The same text is also broadcast over ESP-NOW (WiFi channel 1) for the
+// radio-side ESP32 on the MT12's AUX port (firmware/ezlap_radio). With that
+// setup the EP2 is not needed: leave D6/D7 unconnected.
+//
 // Wiring, Seeed XIAO ESP32-C6 + HappyModel EP2:
 //   XIAO D6 (TX)  -> EP2 RX pad
 //   XIAO D7 (RX)  <- EP2 TX pad (optional, not used)
@@ -19,6 +23,9 @@
 // enable "USB CDC On Boot".
 
 #include <Arduino.h>
+#include <WiFi.h>
+#include <esp_now.h>
+#include <esp_wifi.h>
 
 // ---------------- user settings ----------------
 static uint32_t myTransponder = 0;            // 0 = any; the PC can change it with UID,<n>
@@ -37,6 +44,19 @@ static const int CRSF_RX_PIN = 3;
 static const uint32_t CRSF_BAUD = 420000;     // ELRS default
 static const uint32_t SEND_PERIOD_MS = 200;
 // -----------------------------------------------
+
+// ESP-NOW broadcast to the radio-side ESP32 (must match ezlap_radio.ino)
+#define EZ_MAGIC   0x324C5A45UL   // "EZL2"
+#define EZ_CHANNEL 1
+typedef struct __attribute__((packed)) {
+  uint32_t magic;
+  uint16_t seq;
+  char text[18];
+} EzPacket;
+static const uint8_t BROADCAST[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+static bool espnowOk = false;
+static uint16_t espSeq = 0;
+static uint32_t espSent = 0;
 
 HardwareSerial Crsf(1);
 
@@ -75,6 +95,41 @@ static void sendFlightMode(const char *text) {
   framesSent++;
 }
 
+static void espnowSetup() {
+#if defined(CONFIG_IDF_TARGET_ESP32C6)
+  // Seeed XIAO ESP32-C6: GPIO3 LOW powers the RF switch, GPIO14 LOW selects the built-in antenna
+  pinMode(3, OUTPUT);
+  digitalWrite(3, LOW);
+  pinMode(14, OUTPUT);
+  digitalWrite(14, LOW);
+#endif
+  WiFi.mode(WIFI_STA);
+  WiFi.disconnect();
+  esp_wifi_set_channel(EZ_CHANNEL, WIFI_SECOND_CHAN_NONE);
+  if (esp_now_init() != ESP_OK) {
+    Serial.println("ESP-NOW init failed");
+    return;
+  }
+  esp_now_peer_info_t peer = {};
+  memcpy(peer.peer_addr, BROADCAST, 6);
+  peer.channel = 0;
+  peer.ifidx = WIFI_IF_STA;
+  peer.encrypt = false;
+  esp_now_add_peer(&peer);
+  espnowOk = true;
+}
+
+static void espnowSend(const char *text) {
+  if (!espnowOk) return;
+  EzPacket p;
+  p.magic = EZ_MAGIC;
+  p.seq = espSeq;
+  memset(p.text, 0, sizeof(p.text));
+  strncpy(p.text, text, sizeof(p.text) - 1);
+  esp_now_send(BROADCAST, (const uint8_t *)&p, sizeof(p));
+  espSent++;
+}
+
 static void handleLine(char *s) {
   unsigned long uid, lap, lapMs, bestMs;
   if (sscanf(s, "LAP,%lu,%lu,%lu,%lu", &uid, &lap, &lapMs, &bestMs) == 4) {
@@ -83,6 +138,7 @@ static void handleLine(char *s) {
     curLapMs = lapMs;
     haveLap = true;
     changed = true;
+    espSeq++;
     Serial.printf("lap uid=%lu lap=%lu ms=%lu\n", uid, lap, lapMs);
   } else if (sscanf(s, "UID,%lu", &uid) == 1) {
     myTransponder = uid;
@@ -95,12 +151,15 @@ static void handleLine(char *s) {
     Serial.printf("CRSF TX on GPIO%d, RX on GPIO%d, %lu baud, frames sent: %lu, bytes from receiver: %lu\n",
                   CRSF_TX_PIN, CRSF_RX_PIN, (unsigned long)CRSF_BAUD,
                   (unsigned long)framesSent, (unsigned long)bytesFromRx);
+    Serial.printf("ESP-NOW %s, channel %d, packets sent: %lu\n", espnowOk ? "on" : "FAILED",
+                  EZ_CHANNEL, (unsigned long)espSent);
   }
 }
 
 void setup() {
   Serial.begin(115200);
   Crsf.begin(CRSF_BAUD, SERIAL_8N1, CRSF_RX_PIN, CRSF_TX_PIN);
+  espnowSetup();
   delay(200);
   Serial.printf("EZLAP trackside ready (CRSF TX on GPIO%d)\n", CRSF_TX_PIN);
 }
@@ -125,7 +184,8 @@ void loop() {
     else if (curLap == 0)  strcpy(text, "L0 START");
     else snprintf(text, sizeof(text), "L%u %lu.%03lu", curLap,
                   (unsigned long)(curLapMs / 1000), (unsigned long)(curLapMs % 1000));
-    sendFlightMode(text);
+    sendFlightMode(text);   // to the EP2 (if connected)
+    espnowSend(text);       // to the radio-side ESP32 (if used)
     changed = false;
     lastSend = now;
   }
