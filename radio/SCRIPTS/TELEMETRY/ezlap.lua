@@ -11,7 +11,9 @@
 --   10  16.902 (best)  |  AVG  12 laps
 --    9  ...            |   17.311
 --
--- Reads the "FM" telemetry sensor sent by the trackside ELRS receiver:
+-- Lap text comes from the radio-side ESP32 on the AUX port (SYS > Hardware >
+-- Serial port: AUX1 = LUA) or, when nothing arrives there, from the "FM"
+-- telemetry sensor sent by a trackside ELRS receiver:
 --   "EZ WAIT" (no laps yet) | "L0 START" (new run) | "L12 23.456" (lap 12 = 23.456 s)
 -- Every lap is spoken, a new best gets a high beep, a slower lap a low beep,
 -- and laps are logged to /LOGS/ezlap.csv.
@@ -143,29 +145,71 @@ local function newLap(n, ms)
   logLap(n, ms)
 end
 
+local lastLapLine = nil   -- last lap/start line acted on (sources repeat their state)
 local function handleText(text)
   if text == "EZ WAIT" then return end
+  if text == lastLapLine then return end
   if string.sub(text, 1, 2) == "L0" then
+    lastLapLine = text
     clearRun()
     if soundOn then playTone(1500, 80, 0) end
     return
   end
   local n, sec, frac = string.match(text, "^L(%d+) (%d+)%.(%d+)$")
   if n then
+    lastLapLine = text
     newLap(tonumber(n), tonumber(sec) * 1000 + tonumber(frac))
   end
 end
 
-local status = "NO FM"
+-- Lap text from the radio-side ESP32 on the AUX port (AUX1 = LUA):
+-- lines like "EZ L12 23.456", "EZ EZ WAIT" or "EZ NOLINK"
+local serBuf = ""
+local serialTime = -10000
+local function readSerial()
+  if not serialRead then return nil end
+  local s = serialRead()
+  if s and #s > 0 then
+    serBuf = serBuf .. s
+    if #serBuf > 256 then serBuf = string.sub(serBuf, -128) end
+  end
+  local latest = nil
+  while true do
+    local nl = string.find(serBuf, "\n", 1, true)
+    if not nl then break end
+    local line = string.sub(serBuf, 1, nl - 1)
+    serBuf = string.sub(serBuf, nl + 1)
+    if string.sub(line, -1) == "\r" then line = string.sub(line, 1, -2) end
+    if string.sub(line, 1, 3) == "EZ " then latest = string.sub(line, 4) end
+  end
+  return latest
+end
+
+local status = "NO DATA"
+local source = ""
 local function poll()
-  local v = getValue(SENSOR)
-  if type(v) ~= "string" then
-    status = "NO FM"
+  local v = readSerial()
+  if v then
+    serialTime = getTime()
+    source = "AUX"
+  elseif getTime() - serialTime < 300 then
+    return                    -- AUX is the active source (heard within 3 s)
+  else
+    v = getValue(SENSOR)      -- otherwise the FM sensor (trackside ELRS receiver)
+    if type(v) ~= "string" then
+      status = "NO DATA"
+      return
+    end
+    source = "FM"
+  end
+  if v == "NOLINK" then
+    status = "NO LINK"
     return
   end
   status = (v == "EZ WAIT") and "WAIT" or ""
   if lastText == nil then
     lastText = v              -- first read after loading: don't replay an old lap
+    lastLapLine = v
     return
   end
   if v ~= lastText then
@@ -188,7 +232,7 @@ local function drawTopBar()
   lcd.drawText(1, 1, name, SMLSIZE + INVERS)
 
   local mid
-  if status ~= "" and lapCount == 0 then
+  if status == "NO LINK" or (status ~= "" and lapCount == 0) then
     mid = status
   else
     mid = lapCount .. (lapCount == 1 and " LAP" or " LAPS")
@@ -223,7 +267,10 @@ local function drawLaps()
 
   -- left: latest laps, newest on top
   if #laps == 0 then
-    lcd.drawText(2, 24, (status == "NO FM") and "No FM sensor" or "Waiting...", SMLSIZE)
+    local msg = "Waiting..."
+    if status == "NO DATA" then msg = "No lap data" end
+    if status == "NO LINK" then msg = "No trackside link" end
+    lcd.drawText(2, 24, msg, SMLSIZE)
   end
   for i = 1, 6 do
     local l = laps[i]
@@ -253,6 +300,7 @@ end
 local function init()
   local info = model.getInfo()
   modelName = (info and info.name) or ""
+  if setSerialBaudrate then setSerialBaudrate(115200) end   -- AUX port, LUA mode
 end
 
 local function background()

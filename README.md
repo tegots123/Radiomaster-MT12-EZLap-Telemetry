@@ -88,6 +88,42 @@ Then set `adapter_port = COM6` (your adapter's port) in `ezlap.ini`. An adapter 
 
 In both cases the receiver's serial protocol must be **CRSF** (the default on EP receivers).
 
+## 3b. Option C: lap times through the MT12's AUX port (keeps car telemetry)
+
+An ELRS link carries telemetry from only one receiver. If your car runs ELRS on the external module,
+the trackside EP2 and the car receiver would collide. Option C skips ELRS for the lap times entirely:
+
+```
+EasyLap → laptop (ezlap.exe) → XIAO trackside ──ESP-NOW (WiFi radio)──> XIAO on the MT12's AUX port
+                                                                               │ serial (115200)
+                                                                               ▼
+                                                                         ezlap.lua reads the laps
+Car: its own ELRS receiver on the external module, with full telemetry (battery, link quality)
+```
+
+1. **Radio:** SYS › Hardware › Serial port: set **AUX1 = LUA**.
+2. **Trackside XIAO:** flash the current `firmware/ezlap_trackside` sketch. It broadcasts every lap over
+   ESP-NOW (and still feeds an EP2 if one is connected; with Option C the EP2 isn't needed).
+3. **Radio-side ESP32** (a second XIAO ESP32-C6): flash `firmware/ezlap_radio` and wire it to the AUX port:
+
+   | XIAO ESP32-C6 | MT12 AUX port |
+   |---|---|
+   | D6 (TX) | **RX** (radio input) |
+   | D7 (RX) | TX (optional) |
+   | GND | GND |
+   | 5V/VBUS **or** 3V3 | the port's power pin, matching its voltage (or power the XIAO from its own USB) |
+
+   > ⚠️ **Measure the AUX port first.** This guide doesn't give a confirmed pinout. Use a multimeter to
+   > find GND, the power pin and its voltage. The data pins are 3.3 V logic. Never feed more than 5 V
+   > into the XIAO's 5V pin, and never connect both 5V and 3V3.
+
+4. **Lap screen:** the current `ezlap.lua` reads the AUX port automatically. It uses the FM sensor only
+   when nothing arrives on the AUX port. The top bar shows **NO LINK** when the radio-side XIAO hears
+   nothing from the trackside for 3 s.
+
+Troubleshooting: type `INFO` in the Arduino Serial Monitor of either XIAO. On the trackside, *ESP-NOW packets sent*
+should rise. On the radio side, *packets received* and *lines sent* should rise.
+
 ## 4. PC: ezlap.exe (plug and play)
 
 Copy `ezlap.exe` (from `bin/`) to any Windows laptop (a USB stick is fine). There's nothing to install and no Python needed.
@@ -204,10 +240,9 @@ which line is the brake line. `Brk:GV` means the weight is set by a global varia
   the receiver protocol is CRSF and the grounds are shared. With the Arduino Serial Monitor, send `INFO`
   to the ESP32: *frames sent* should rise, and *bytes from receiver* rises if the receiver's TX wire is connected.
   Send `LAP,0,5,12345,12345` to push a test lap to the radio by hand.
-- **Car on ELRS too:** an ELRS link carries telemetry from only one receiver. If your car's receiver is
-  also bound to the external ELRS module, tick *"Force telemetry OFF"* in the car receiver's WebUI so only
-  the trackside receiver sends telemetry (you lose the car's voltage and link-quality readings).
-  The cleanest setup drives the car with the internal 4-in-1 and keeps the external ELRS module for lap times.
+- **Car on ELRS too:** an ELRS link carries telemetry from only one receiver, so the car receiver and the
+  trackside EP2 can't both send it. Use **Option C** (section 3b) to keep the car's telemetry, or tick
+  *"Force telemetry OFF"* in the car receiver's WebUI and keep using the EP2.
 - **Model Match:** give the lap-timer model a unique receiver number (MDL › SETUP › External RF ›
   Receiver No.) and turn Model Match on in the ELRS Lua, so the trackside receiver only connects to that model.
 - **Several drivers:** each driver would need their own trackside receiver bound to their radio. ezlap.exe
