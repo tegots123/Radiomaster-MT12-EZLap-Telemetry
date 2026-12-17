@@ -5,8 +5,34 @@ a voice callout for each lap and a CSV log on the SD card. Works alongside ZRoun
 
 **Download:** [`bin/ezlap.exe`](bin/ezlap.exe) (Windows, nothing to install). Everything else is in this repository.
 
-**Tested with:** RadioMaster MT12 (internal 4-in-1 + external ELRS module), Seeed XIAO ESP32-C6,
-HappyModel EP2 receiver, Kyosho/EZ EasyLap decoder.
+**Tested with:** RadioMaster MT12 (internal 4-in-1 + external ELRS module), Seeed XIAO ESP32-C6
+(trackside and radio side), HappyModel EP2 receiver, Kyosho/EZ EasyLap decoder, stock EdgeTX with
+`ezlap.lua` and the [edgetx-car](https://github.com/tegots123/edgetx-car) firmware.
+
+## How the lap times get to the radio
+
+`ezlap.exe` on a laptop reads the EasyLap decoder and passes each lap to a trackside box. From there
+the MT12 gets it one of three ways:
+
+| | Trackside | On the radio | Use it when |
+|---|---|---|---|
+| **A** | XIAO ESP32 + ELRS receiver (EP2) | the MT12's external ELRS module: each lap arrives as the **FM** telemetry sensor | the car doesn't need that module's telemetry (e.g. it runs on the internal 4-in-1) |
+| **B** | USB-serial adapter + ELRS receiver | the same as A | as A, without an ESP32 |
+| **C** | XIAO ESP32 (ESP-NOW, the ESP32's own 2.4 GHz radio) | a second XIAO on the MT12's **AUX** port | the car runs ELRS and keeps its own telemetry (battery, link quality) |
+
+The trackside XIAO sends every lap both ways at once (to an EP2 if one is connected, and over
+ESP-NOW), so models that use A and models that use C can share one trackside.
+
+Two kinds of radio firmware read the laps:
+
+- **Stock EdgeTX** with the `ezlap.lua` telemetry script ([section 5](#5-lap-screen-on-the-radio-stock-edgetx-ezlaplua)):
+  it reads the FM sensor (A, B) or the internal AUX1 header (C).
+- **[edgetx-car](https://github.com/tegots123/edgetx-car)**, an EdgeTX fork for the MT12 made for RC
+  cars ([section 5b](#5b-with-the-edgetx-car-firmware-no-lua-script)): it reads the laps itself, with
+  no script, and picks the way per model (Lap source: Auto, AUX port, Telemetry or Lap button). For C,
+  the XIAO just plugs into the AUX socket on the side of the radio.
+
+### Options A and B: ELRS telemetry
 
 ```
 EasyLap decoder ──USB──> laptop (ezlap.exe)
@@ -18,19 +44,15 @@ EasyLap decoder ──USB──> laptop (ezlap.exe)
                  trackside ELRS receiver (EP2 or similar)
                               │ ELRS telemetry (2.4 GHz)
                               ▼
-MT12 ── external ELRS module (lap times) ──> ezlap.lua
+MT12 ── external ELRS module (lap times) ──> ezlap.lua or edgetx-car
      └─ internal 4-in-1, Futaba TFH-SR ──> R334SBS in the car (steering/throttle)
 ```
 
 In this setup the car is driven by the internal 4-in-1 in **T-FHSS SR**, which has no telemetry of its own.
 The external ELRS module is used only to receive lap times from a second ELRS receiver
 next to the laptop. The PC writes each lap into that receiver as CRSF "flight mode" text
-(`L12 23.456`). The MT12 sees it as the **FM** sensor, and the Lua script builds the lap screen from it.
-
-> **Running the [edgetx-car](https://github.com/tegots123/edgetx-car) firmware on the MT12?** It reads
-> these lap times itself, from the FM sensor or from the AUX port (Option C), with its own Laps page,
-> lap voice and log, so you don't need `ezlap.lua`. See
-> [section 5b](#5b-with-the-edgetx-car-firmware-no-lua-script).
+(`L12 23.456`). The MT12 sees it as the **FM** sensor, and the radio builds the lap screen from it.
+Option C is drawn in [section 3b](#3b-option-c-lap-times-through-the-mt12s-aux-port-keeps-car-telemetry).
 
 ---
 
@@ -40,11 +62,12 @@ next to the laptop. The PC writes each lap into that receiver as CRSF "flight mo
 |---|---|
 | EasyLap decoder + transponder | |
 | Windows laptop | runs `ezlap.exe`, nothing to install |
-| Any small ELRS 2.4 GHz receiver | EP1/EP2 or similar, one with RX/TX pads (CRSF) |
-| **Either** an ESP32 board | Seeed XIAO ESP32-C6 (tested) or ESP32-C3 SuperMini |
-| **or** a USB-serial adapter that can do 420000 baud | FTDI FT232R or CP2102N. Cheap CH340 adapters may not manage it |
+| Any small ELRS 2.4 GHz receiver | **A, B:** EP1/EP2 or similar, one with RX/TX pads (CRSF) |
+| **Either** an ESP32 board | **A, C:** Seeed XIAO ESP32-C6 (tested) or ESP32-C3 SuperMini |
+| **or** a USB-serial adapter that can do 420000 baud | **B:** FTDI FT232R or CP2102N. Cheap CH340 adapters may not manage it |
+| A second Seeed XIAO ESP32-C6 | **C:** the radio-side ESP32 on the MT12's AUX port |
 
-## 2. Radio setup (MT12)
+## 2. Radio setup for A and B (MT12)
 
 1. **Internal RF:** whatever drives your car, e.g. MULTI › Futaba › TFH-SR bound to an R334SBS.
    This needs a Multiprotocol build with T-FHSS for the 128 KB STM32. Use the **surface/full** build;
@@ -59,7 +82,7 @@ next to the laptop. The PC writes each lap into that receiver as CRSF "flight mo
 > Quick check: power the trackside receiver and run **Model › Telemetry › Discover new**.
 > ELRS sensors such as 1RSS and RQly appear while the car still drives normally.
 
-## 3. Trackside receiver wiring
+## 3. Trackside receiver wiring (A and B)
 
 ### Option A: ESP32 (`firmware/ezlap_trackside`)
 
@@ -203,19 +226,22 @@ ZRound runs, or ZRound starts missing laps, then ZRound needs the decoder to its
 
 ### Test without the decoder
 
-Open a Command Prompt in the folder and run `ezlap.exe -simulate`. It makes fake laps about every 18 s
-(`-simlap 10` for 10 s laps) and sends them to the radio through the trackside ESP32.
+Open a Command Prompt in the folder and run `ezlap.exe -simulate` (in PowerShell: `.\ezlap.exe -simulate`).
+It makes fake laps about every 18 s (`-simlap 10` for 10 s laps) and sends them to the radio through
+the trackside ESP32. If the radio stays on `EZ WAIT`, look for *[OK] Trackside … connected* in the
+ezlap.exe window; if it isn't there, unplug the trackside ESP32 and plug it back in.
 
 ### Python version (fallback)
 
 `pc/easylap_bridge.py` does the same job on macOS/Linux or for debugging (`--raw` prints the decoder's bytes):
 `pip install hidapi pyserial`, then e.g. `python pc/easylap_bridge.py --base COM5 --uid 2078 --shared`.
 
-## 5. Lap screen on the radio
+## 5. Lap screen on the radio (stock EdgeTX: ezlap.lua)
 
 1. Copy `radio/SCRIPTS/TELEMETRY/ezlap.lua` to the SD card at `/SCRIPTS/TELEMETRY/`.
    Keep the name exactly `ezlap.lua`. A renamed copy such as `ezlap (1).lua` may not show up on the radio.
-2. **Model › Telemetry › Discover new**. An **FM** sensor appears, showing `EZ WAIT`.
+2. **Model › Telemetry › Discover new**. An **FM** sensor appears, showing `EZ WAIT`. (Option C needs
+   no sensor: the script reads AUX1 by itself.)
 3. **MDL › DISPLAY**: set Screen 1 to **Script › ezlap**.
 4. On the main screen, press **TELE**.
 
@@ -277,8 +303,11 @@ NO TRACKSIDE (NO LINK during a run). The texts are the same ones the Lua script 
 
 ## 6. Test in this order
 
-1. **Radio + trackside receiver:** run the sensor check in section 2.
-2. **Fake laps:** `ezlap.exe -simulate -simlap 10`. FM goes from `EZ WAIT` to laps, and the MT12 speaks them.
+1. **The link:** for A and B, run the sensor check in section 2. For C, type `INFO` in the radio-side
+   XIAO's Serial Monitor: *packets received* should rise. With edgetx-car, the **Input** line under
+   Lap source shows `AUX EZ WAIT`.
+2. **Fake laps:** `ezlap.exe -simulate -simlap 10`. The radio goes from `EZ WAIT` to laps and speaks
+   them. Stuck on `EZ WAIT`? Check that ezlap.exe found the trackside (section 4).
 3. **Real laps:** double-click `ezlap.exe` with the decoder plugged in and drive over the loop.
 4. **Before driving for real:** check your car receiver's failsafe.
 
