@@ -27,6 +27,11 @@ The external ELRS module is used only to receive lap times from a second ELRS re
 next to the laptop. The PC writes each lap into that receiver as CRSF "flight mode" text
 (`L12 23.456`). The MT12 sees it as the **FM** sensor, and the Lua script builds the lap screen from it.
 
+> **Running the [edgetx-car](https://github.com/tegots123/edgetx-car) firmware on the MT12?** It reads
+> these lap times itself, from the FM sensor or from the AUX port (Option C), with its own Laps page,
+> lap voice and log, so you don't need `ezlap.lua`. See
+> [section 5b](#5b-with-the-edgetx-car-firmware-no-lua-script).
+
 ---
 
 ## 1. Parts
@@ -218,6 +223,30 @@ Settings at the top of the Lua file:
 
 EdgeTX scripts can't read an input line's *Side* (x<0) setting, so `BRK_LINE` tells the script
 which line is the brake line. `Brk:GV` means the weight is set by a global variable.
+
+## 5b. With the edgetx-car firmware (no Lua script)
+
+[edgetx-car](https://github.com/tegots123/edgetx-car) is an EdgeTX fork for the MT12 made for RC cars.
+It reads the trackside's text in the firmware, so `ezlap.lua` isn't needed. Remove it from the SD card:
+on the AUX port the script and the firmware would split the lines between them.
+
+1. Flash edgetx-car (its README lists the files and the steps).
+2. On the radio, CAR SETUP › Race & runs › Laps › **Lap source**:
+
+   | In this repository | Lap source |
+   |---|---|
+   | Option A or B: trackside ELRS receiver, FM sensor | **Telemetry** |
+   | Option C: XIAO on the AUX port (SYS › Hardware › Serial port: AUX1 = LUA) | **AUX port** |
+   | Both, or not sure | **Auto**: the AUX port first; a lap that arrives both ways counts once |
+
+3. The **Input** line under Lap source shows what came in last: `AUX L12 23.456`,
+   `AUX: no trackside` (the radio-side XIAO sends `EZ NOLINK`), `AUX: nothing` (nothing on AUX1),
+   `AUX1 not LUA`, or `FM EZ WAIT`.
+
+The laps show on the Drive and Laps pages with best, average and a lap target, are spoken, and are
+logged to `/LOGS/ezlap.csv` with the chassis setup in use. With `EZ NOLINK` the Laps page says
+NO TRACKSIDE (NO LINK during a run). The texts are the same ones the Lua script reads (`EZ WAIT`,
+`L0 START`, `L12 23.456`), so nothing changes on the PC or on either XIAO.
 
 ## 6. Test in this order
 
