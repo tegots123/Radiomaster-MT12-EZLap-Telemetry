@@ -11,13 +11,13 @@
 //   "EZ L12 23.456"  lap 12 took 23.456 s
 //   "EZ NOLINK"      nothing heard from the trackside for 3 s
 //
-// MT12 setup: with the edgetx-car firmware, plug it into the AUX socket on the
+// MT12 setup: with the EdgeTX MT12 Surface firmware, plug it into the AUX socket on the
 // side of the radio (no setting). With stock EdgeTX and ezlap.lua, wire it to
 // the internal AUX1 header and set SYS > Hardware > Serial port: AUX1 = LUA
 // (the AUX socket on the side is a servo-test output stock EdgeTX can't read).
 //
 // Wiring, Seeed XIAO ESP32-C6 (TX = AUX_TX_PIN below, D6 by default):
-//   AUX socket (edgetx-car): XIAO TX -> S, XIAO 5V -> +, XIAO GND -> -
+//   AUX socket (EdgeTX MT12 Surface): XIAO TX -> S, XIAO 5V -> +, XIAO GND -> -
 //   AUX1 header (inside the radio; CHECK ITS PINOUT WITH A MULTIMETER FIRST):
 //     XIAO TX   -> AUX1 RX (the radio's input)
 //     XIAO RX   <- AUX1 TX (optional, not used)
